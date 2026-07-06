@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+
+# PyInstaller build output (the .exe is published on the Releases page instead)
+build/
+dist/
+*.spec
+*.manifest
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local runtime config (lives in %APPDATA%\ReadAloud, never in the repo)
+config.json
+
+# Editor / OS cruft
+.vscode/
+.idea/
+*.log
+Thumbs.db
+desktop.ini

@@ -1,0 +1,192 @@
+# 🔊 Read Aloud — system-wide offline text-to-speech for Windows
+
+Select text in **any** app — browser, Word, PDF reader, Electron app, a web app,
+anything — press **Alt + 1**, and it's read aloud. Runs quietly in your system
+tray. **100% local and offline:** no cloud, no account, no internet, no telemetry.
+
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D6)
+![Python](https://img.shields.io/badge/python-3.9%2B-3776AB)
+![License](https://img.shields.io/badge/license-MIT-green)
+![Offline](https://img.shields.io/badge/100%25-offline-success)
+
+**How it works:** the read hotkey simulates `Ctrl+C` to copy your current
+selection, speaks the copied text with a built-in Windows voice, then quietly
+restores whatever was on your clipboard before. If nothing is selected, it reads
+whatever is already on the clipboard. Because it relies only on "select + copy",
+it works in effectively **every** application — no per-app integration needed.
+
+---
+
+## ✨ Features
+
+- **Works everywhere** — any app you can select-and-copy from
+- **Fully offline** — uses the Windows SAPI5 voices already on your PC
+- **Global hotkeys** — play, pause/resume, stop, skip sentence, speed, volume
+- **Multi-language** — auto-detects the language and picks a matching voice
+- **Adjustable** voice, speed, volume, and pitch
+- **Settings window** with a live "Preview voice" button
+- **Remembers** everything between runs
+- **Lightweight** — sits in the tray, no window in your way
+
+---
+
+## ⬇️ Download & run
+
+### Option A — the ready-made app (easiest, no Python needed)
+
+1. Go to the **[Releases page](https://github.com/0pto/TtsLocal/releases/latest)**
+   and download **`ReadAloud.exe`**.
+2. Double-click it. A blue play-button icon appears in your system tray.
+3. Select any text, press **Alt + 1**. Done.
+
+> **Windows SmartScreen warning?** Because the app isn't code-signed (signing
+> costs money), Windows may show *"Windows protected your PC"*. Click
+> **More info → Run anyway**. The full source is in this repo if you'd rather
+> build it yourself (below). Some antivirus tools also flag *any* program that
+> listens for global hotkeys — that's a false positive; add an exclusion if needed.
+
+To start it automatically at login, see [Auto-start with Windows](#-auto-start-with-windows-no-terminal-ever).
+
+### Option B — run from source
+
+Requires **Python 3.9+** on Windows.
+
+```
+git clone https://github.com/0pto/TtsLocal.git
+cd TtsLocal
+pip install --user -r requirements.txt
+pythonw main.py
+```
+
+(`pythonw` = no console window. Use `python main.py` if you want to see logs
+while testing.)
+
+---
+
+## ⌨️ Default hotkeys (all changeable in Settings)
+
+| Key | Action |
+|---|---|
+| **Alt + 1** | Read selection (falls back to clipboard) |
+| **Alt + 2** | Pause / resume |
+| **Alt + Q** | Stop reading |
+| **Ctrl + Alt + ← / →** | Previous / next sentence |
+| **Ctrl + Alt + ↓ / ↑** | Slower / faster (persists) |
+| **Ctrl + Alt + Shift + ↓ / ↑** | Quieter / louder (persists) |
+| *(unbound)* | Quit the app — set a key for it in Settings if you want one |
+
+Tray icon: **double-click** reads the clipboard; **right-click** gives
+Pause / Stop / Settings / Quit.
+
+---
+
+## ⚙️ Settings
+
+Right-click the tray icon → **Settings…**
+
+- **Speech tab:** default voice, speed, volume, pitch (voices that don't support
+  pitch simply ignore it), language auto-detection on/off, and a preferred voice
+  per language. **Save** applies your changes and keeps the window open so you
+  can keep tweaking; **Close** dismisses it.
+- **Hotkeys tab:** type combos like `alt+1`, `ctrl+alt+p`, `ctrl+shift+f9`.
+  Leave a box empty to disable that action. Conflicts and invalid combos are
+  rejected with a message.
+
+Everything is saved to `%APPDATA%\ReadAloud\config.json`.
+
+---
+
+## 🌍 Adding more languages
+
+The app auto-detects the language of the text and picks a matching installed
+voice. Windows ships with only a couple of English voices by default, so to add
+more:
+
+1. **Windows Settings → Time & Language → Speech → Manage voices → Add voices.**
+2. Check the languages you want (German, French, Spanish, Italian, Russian,
+   Polish, Croatian, …) and let them download.
+3. **Important Windows quirk:** these install as "OneCore" voices, which classic
+   desktop apps often can't see. If a newly added voice doesn't show up in Read
+   Aloud's settings, run `tools\enable_onecore_voices.ps1` **as administrator**
+   (right-click → Run with PowerShell). It copies the voice registrations to
+   where desktop apps look — it only adds registry keys and is reversible. Then
+   restart Read Aloud.
+
+> **Serbian** (and other languages Microsoft doesn't ship) have no SAPI voice at
+> all. Adding them — and much more natural-sounding voices generally — is planned
+> via the [Piper](https://github.com/rhasspy/piper) neural TTS engine; the code
+> is structured so a second engine can slot in later.
+
+---
+
+## 🛠️ Build your own .exe
+
+```
+pip install --user pyinstaller
+python -m PyInstaller --noconsole --onefile --name ReadAloud --collect-data langdetect --hidden-import win32timezone main.py
+```
+
+The result is `dist\ReadAloud.exe`. The `--collect-data langdetect` flag bundles
+the language-detection data — don't drop it.
+
+---
+
+## 🚀 Auto-start with Windows (no terminal, ever)
+
+1. Press **Win + R**, type `shell:startup`, press Enter — a folder opens.
+2. Right-click inside it → **New → Shortcut** → browse to `ReadAloud.exe`
+   (or `dist\ReadAloud.exe` if you built from source).
+3. Done. It starts in the tray at every login.
+
+*(Running from source instead? Point the shortcut at your `pythonw.exe` with the
+full path to `main.py` as its argument.)*
+
+---
+
+## 🧯 Troubleshooting
+
+- **Hotkeys do nothing in one specific window** — if that window runs as
+  administrator (an elevated terminal, some installers), a normal-user Read Aloud
+  can't see keystrokes there. Everything else keeps working. If you need this,
+  run Read Aloud elevated via Task Scheduler ("run with highest privileges").
+- **Don't use the read hotkey inside a terminal** — `Ctrl+C` means "kill the
+  program" there. Copy the text with the terminal's own copy, then press the
+  hotkey anywhere else and the clipboard fallback reads it.
+- **A hotkey doesn't register at startup** — another app already grabbed that
+  combo. You'll get a tray notification; pick a different one in Settings.
+- **Wrong voice for a text** — language detection needs a sentence or two to be
+  reliable; very short snippets can misdetect. Set a per-language preferred voice
+  in Settings, or turn auto-detection off to always use your default voice.
+- **Pitch slider does nothing** — that voice ignores SAPI's pitch tag; speed and
+  volume still work.
+- **Nothing was read + a beep** — the app couldn't copy a selection and the
+  clipboard was empty. Some apps (DRM-protected PDF viewers, password fields)
+  block copying.
+
+---
+
+## 📁 Project layout
+
+| File | What it does |
+|---|---|
+| `main.py` | Entry point — tray icon, wires everything together |
+| `tts_engine.py` | Talks to Windows SAPI5: speak, pause, rate / volume / pitch, voices |
+| `reader.py` | Playback controller — sentence queue, skip, pause state |
+| `capture.py` | Simulates `Ctrl+C`, grabs and restores the clipboard |
+| `hotkeys.py` | Registers global hotkeys from the config |
+| `lang.py` | Detects text language, matches it to an installed voice |
+| `settings_ui.py` | The settings window (Tkinter) |
+| `config.py` | Loads / saves `%APPDATA%\ReadAloud\config.json` |
+| `tools/enable_onecore_voices.ps1` | Unlocks newly installed Windows voices for desktop apps |
+
+---
+
+## 🤝 Contributing & license
+
+Contributions welcome — open an issue or a pull request. Ideas that would help
+most: the Piper neural-voice engine (for Serbian and higher quality), and code
+signing for the released `.exe`.
+
+Released under the **[MIT License](LICENSE)** — free to use, modify, and
+redistribute. Built with Python, Windows SAPI5, `pystray`, `keyboard`,
+`pyperclip`, `Pillow`, and `langdetect`.
