@@ -4,6 +4,7 @@ reading position. Everything speech-related happens on one background thread
 safe to call from hotkey callbacks, the tray icon or the settings window.
 """
 
+import logging
 import queue
 import re
 import threading
@@ -14,6 +15,8 @@ import pythoncom
 import config as configmod
 import lang as langmod
 from tts_engine import SapiEngine
+
+log = logging.getLogger(__name__)
 
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
 _MAX_CHUNK = 400  # even a wall of text without punctuation stays skippable
@@ -93,24 +96,37 @@ class Reader:
         self._cmds.put(("quit", None))
         self._thread.join(timeout=3)
 
+    def is_alive(self):
+        """False if the speech thread died — the watchdog restarts the reader then."""
+        return self._thread.is_alive()
+
     # ---- the speech thread ----
     def _run(self):
         pythoncom.CoInitialize()
         try:
             self.engine = SapiEngine()
         except Exception as e:
+            log.exception("Speech engine failed to start")
             self.on_notify("Speech engine failed to start: %s" % e)
             return
         self.voices = self.engine.voice_info()
+        log.info("Speech engine ready, %d voices available", len(self.voices))
         self._apply_config()
-        while not self._quit:
-            cmd = self._cmds.get()
-            self._handle(*cmd)
-            self._playback_loop()
         try:
-            self.engine.stop()
+            while not self._quit:
+                cmd = self._cmds.get()
+                self._handle(*cmd)
+                self._playback_loop()
         except Exception:
-            pass
+            # Never die silently: log it so the watchdog's restart has a cause.
+            log.exception("Speech thread crashed")
+            raise
+        finally:
+            try:
+                self.engine.stop()
+            except Exception:
+                pass
+            log.info("Speech thread stopped")
 
     def _playback_loop(self):
         while not self._quit and self.state != self.IDLE:

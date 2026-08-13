@@ -9,7 +9,10 @@ Run without a console window:  pythonw main.py
 """
 
 import ctypes
+import logging
+import os
 import queue
+import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -20,6 +23,7 @@ import pystray
 import pythoncom
 from PIL import Image, ImageDraw
 
+import applog
 import capture
 import config as configmod
 import hotkeys as hotkeysmod
@@ -27,7 +31,10 @@ import tts_engine
 from reader import Reader
 from settings_ui import SettingsWindow
 
+log = logging.getLogger(__name__)
+
 MUTEX_NAME = "ReadAloudTTS_SingleInstance"
+WATCHDOG_INTERVAL_MS = 5000
 
 
 def ensure_single_instance():
@@ -60,6 +67,7 @@ class App:
         self.root.withdraw()  # no main window — we live in the tray
         self.ui_calls = queue.Queue()  # runs callables on the Tk thread (Tk isn't thread-safe)
         self.settings_window = None
+        self.restart_requested = False
         self.reader = Reader(self.cfg, on_state=self._on_reader_state, on_notify=self.notify)
         self.hotkeys = hotkeysmod.HotkeyManager()
         self.icon = pystray.Icon("ReadAloud", tray_image(), "Read Aloud", menu=self._menu())
@@ -69,6 +77,7 @@ class App:
             self.notify("Some hotkeys could not be registered: "
                         + ", ".join(combo for _, combo, _ in errors))
         self.root.after(100, self._pump)
+        self.root.after(WATCHDOG_INTERVAL_MS, self._watchdog)
 
     # ---- tray menu ----
     def _menu(self):
@@ -79,6 +88,8 @@ class App:
             pystray.MenuItem("Stop", self._menu_stop),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Settings…", self._menu_settings),
+            pystray.MenuItem("Restart Read Aloud", self._menu_restart),
+            pystray.MenuItem("Open log file", self._menu_open_log),
             pystray.MenuItem("Quit", self._menu_quit),
         )
 
@@ -97,6 +108,12 @@ class App:
     def _menu_settings(self, icon, item):
         self.ui_calls.put(self._open_settings)
 
+    def _menu_restart(self, icon, item):
+        self.request_restart()
+
+    def _menu_open_log(self, icon, item):
+        applog.open_log_file()
+
     def _menu_quit(self, icon, item):
         self.request_quit()
 
@@ -107,6 +124,7 @@ class App:
                 restore_clipboard=self.cfg.get("restore_clipboard", True),
                 clipboard_only=clipboard_only)
         except Exception as e:
+            log.exception("Capture failed")
             self.notify("Could not grab the selection: %s" % e)
             return
         if not text.strip():
@@ -117,14 +135,15 @@ class App:
 
     # ---- hotkeys ----
     def _register_hotkeys(self):
+        # Every callback goes through self.reader at call time, not at bind time,
+        # so the watchdog can swap in a fresh Reader without re-registering.
         callbacks = {
-            # the clipboard grab takes ~0.5 s, too slow for the keyboard hook
-            # thread — hand it off to a worker thread
+            # the clipboard grab takes ~0.5 s — hand it off to a worker thread
             "read": lambda: threading.Thread(target=self._read_action, daemon=True).start(),
-            "pause_resume": self.reader.toggle_pause,
-            "stop": self.reader.stop,
-            "prev_sentence": self.reader.prev_sentence,
-            "next_sentence": self.reader.next_sentence,
+            "pause_resume": lambda: self.reader.toggle_pause(),
+            "stop": lambda: self.reader.stop(),
+            "prev_sentence": lambda: self.reader.prev_sentence(),
+            "next_sentence": lambda: self.reader.next_sentence(),
             "slower": lambda: self.reader.change_rate(-1),
             "faster": lambda: self.reader.change_rate(+1),
             "volume_down": lambda: self.reader.change_volume(-configmod.VOLUME_STEP),
@@ -133,6 +152,23 @@ class App:
         }
         return self.hotkeys.register(self.cfg.get("hotkeys", {}), callbacks,
                                      suppress=self.cfg.get("suppress_hotkeys", True))
+
+    # ---- watchdog: notice when something died and put it back ----
+    def _watchdog(self):
+        try:
+            if not self.reader.is_alive():
+                log.error("Speech thread is gone — starting a new one")
+                self.reader = Reader(self.cfg, on_state=self._on_reader_state,
+                                     on_notify=self.notify)
+                self.notify("Speech engine restarted after an error.")
+            if not self.hotkeys.is_alive():
+                log.error("Hotkey listener is gone — re-registering")
+                self._register_hotkeys()
+                self.notify("Hotkeys re-registered after an error.")
+        except Exception:
+            log.exception("Watchdog check failed")
+        finally:
+            self.root.after(WATCHDOG_INTERVAL_MS, self._watchdog)
 
     # ---- Tk thread plumbing ----
     def _pump(self):
@@ -185,7 +221,13 @@ class App:
         """Safe to call from any thread."""
         self.ui_calls.put(self._do_quit)
 
+    def request_restart(self):
+        """Safe to call from any thread — quits, then relaunches."""
+        self.restart_requested = True
+        self.ui_calls.put(self._do_quit)
+
     def _do_quit(self):
+        log.info("Shutting down%s", " for a restart" if self.restart_requested else "")
         self.hotkeys.unregister_all()
         self.reader.shutdown()
         try:
@@ -195,12 +237,57 @@ class App:
         self.root.destroy()
 
 
+def relaunch():
+    """Start a fresh copy that waits for this one to exit (and free the mutex)."""
+    args = [sys.executable]
+    if not getattr(sys, "frozen", False):
+        args.append(os.path.abspath(__file__))
+    args += ["--wait-for-exit", str(os.getpid())]
+    try:
+        subprocess.Popen(args, close_fds=True,
+                         creationflags=subprocess.DETACHED_PROCESS
+                         | subprocess.CREATE_NEW_PROCESS_GROUP)
+        log.info("Relaunched: %s", " ".join(args))
+    except Exception:
+        log.exception("Could not relaunch")
+
+
+def wait_for_predecessor(argv):
+    """--wait-for-exit PID: let the outgoing instance die before we claim the mutex."""
+    if "--wait-for-exit" not in argv:
+        return
+    try:
+        pid = int(argv[argv.index("--wait-for-exit") + 1])
+    except (IndexError, ValueError):
+        return
+    try:
+        import win32api
+        import win32con
+        import win32event
+        handle = win32api.OpenProcess(win32con.SYNCHRONIZE, False, pid)
+        win32event.WaitForSingleObject(handle, 15000)
+        win32api.CloseHandle(handle)
+    except Exception:
+        pass  # already gone, or not permitted — either way, carry on
+
+
 def main():
+    applog.setup()
+    log.info("Read Aloud starting (pid %d, %s)", os.getpid(),
+             "packaged exe" if getattr(sys, "frozen", False) else "source")
+    wait_for_predecessor(sys.argv)
     mutex = ensure_single_instance()  # noqa: F841 — must stay alive for the whole run
-    app = App()
+    try:
+        app = App()
+    except Exception:
+        log.exception("Failed to start")
+        raise
     if "--smoke-test" in sys.argv:
         app.root.after(2500, app.request_quit)
     app.root.mainloop()
+    log.info("Read Aloud stopped")
+    if app.restart_requested:
+        relaunch()
     if "--smoke-test" in sys.argv:
         print("SMOKE_OK")
 

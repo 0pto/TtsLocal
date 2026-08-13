@@ -22,9 +22,14 @@ it works in effectively **every** application — no per-app integration needed.
 - **Works everywhere** — any app you can select-and-copy from
 - **Fully offline** — uses the Windows SAPI5 voices already on your PC
 - **Global hotkeys** — play, pause/resume, stop, skip sentence, speed, volume
+- **Stays out of your way** — hotkeys use the native Windows `RegisterHotKey`
+  API, so unlike hook-based tools it adds **no input lag to any other key**
+  (safe to leave running while gaming)
 - **Multi-language** — auto-detects the language and picks a matching voice
 - **Adjustable** voice, speed, volume, and pitch
 - **Settings window** with a live "Preview voice" button
+- **Self-healing** — a watchdog restarts the speech engine or re-registers
+  hotkeys if either ever fails, and everything is written to a log file
 - **Remembers** everything between runs
 - **Lightweight** — sits in the tray, no window in your way
 
@@ -75,8 +80,11 @@ while testing.)
 | **Ctrl + Alt + Shift + ↓ / ↑** | Quieter / louder (persists) |
 | *(unbound)* | Quit the app — set a key for it in Settings if you want one |
 
+Hotkeys need at least one modifier (`ctrl`, `alt`, `shift` or `win`) — a bare
+key would be swallowed system-wide. Function keys are the exception.
+
 Tray icon: **double-click** reads the clipboard; **right-click** gives
-Pause / Stop / Settings / Quit.
+Pause / Stop / Settings / **Restart Read Aloud** / **Open log file** / Quit.
 
 ---
 
@@ -93,6 +101,15 @@ Right-click the tray icon → **Settings…**
   rejected with a message.
 
 Everything is saved to `%APPDATA%\ReadAloud\config.json`.
+
+## 🩺 If something goes wrong
+
+- **Tray → Restart Read Aloud** restarts the app in place, no terminal needed.
+- **Tray → Open log file** opens `%APPDATA%\ReadAloud\readaloud.log`, which
+  records startup, every hotkey registration, each read, and any crash with a
+  full traceback. Attach it to a bug report.
+- A built-in watchdog checks every 5 seconds that the speech thread and the
+  hotkey listener are alive, and restarts whichever isn't.
 
 ---
 
@@ -152,8 +169,12 @@ full path to `main.py` as its argument.)*
 - **Don't use the read hotkey inside a terminal** — `Ctrl+C` means "kill the
   program" there. Copy the text with the terminal's own copy, then press the
   hotkey anywhere else and the clipboard fallback reads it.
-- **A hotkey doesn't register at startup** — another app already grabbed that
-  combo. You'll get a tray notification; pick a different one in Settings.
+- **A hotkey doesn't register at startup** — another app already owns that
+  combo (Windows allows only one owner). You'll get a tray notification saying
+  which; pick a different one in Settings.
+- **It stopped responding to hotkeys** — this should no longer happen since
+  v1.1 (see below), but Tray → Restart Read Aloud fixes it instantly, and the
+  log will say why.
 - **Wrong voice for a text** — language detection needs a sentence or two to be
   reliable; very short snippets can misdetect. Set a per-language preferred voice
   in Settings, or turn auto-detection off to always use your default voice.
@@ -169,15 +190,36 @@ full path to `main.py` as its argument.)*
 
 | File | What it does |
 |---|---|
-| `main.py` | Entry point — tray icon, wires everything together |
+| `main.py` | Entry point — tray icon, watchdog, restart, wires everything together |
 | `tts_engine.py` | Talks to Windows SAPI5: speak, pause, rate / volume / pitch, voices |
 | `reader.py` | Playback controller — sentence queue, skip, pause state |
-| `capture.py` | Simulates `Ctrl+C`, grabs and restores the clipboard |
-| `hotkeys.py` | Registers global hotkeys from the config |
+| `capture.py` | Simulates `Ctrl+C` via `SendInput`, grabs and restores the clipboard |
+| `hotkeys.py` | Global hotkeys via the Win32 `RegisterHotKey` API |
 | `lang.py` | Detects text language, matches it to an installed voice |
 | `settings_ui.py` | The settings window (Tkinter) |
 | `config.py` | Loads / saves `%APPDATA%\ReadAloud\config.json` |
+| `applog.py` | Rotating log file + crash logging |
 | `tools/enable_onecore_voices.ps1` | Unlocks newly installed Windows voices for desktop apps |
+
+## 🧠 Design note: why not a keyboard hook?
+
+Most Windows hotkey tools (and this app, before v1.1) use a **low-level keyboard
+hook** — typically via Python's `keyboard` library. That approach has two
+serious problems this project hit in practice:
+
+1. **It slows down your other keys.** To decide whether a keystroke begins one
+   of its combos, the hook withholds the key and replays it a moment later.
+   With combos starting on Ctrl, holding Ctrl to crouch in a game was delayed
+   by roughly a second.
+2. **Windows silently kills it.** If a hook callback ever overruns
+   `LowLevelHooksTimeout` (~300 ms) — easy on a throttling laptop — Windows
+   removes the hook without telling the app, and hotkeys stop working until a
+   restart.
+
+v1.1 uses the OS's own `RegisterHotKey` API instead. Windows does the matching
+itself, so there's no hook, no per-keystroke code, nothing to time out, and
+**zero** effect on keys that aren't ours. The `keyboard` dependency is gone
+entirely (which also removes a common antivirus false-positive trigger).
 
 ---
 
