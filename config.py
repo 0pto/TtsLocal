@@ -14,6 +14,8 @@ DEFAULTS = {
     "voice": "",                  # default voice name; "" = the Windows default voice
     "auto_detect_language": True,
     "language_voices": {},        # per-language overrides, e.g. {"de": "Microsoft Hedda Desktop"}
+    "speak_urls": False,          # False = say `url_replacement` instead of reading links
+    "url_replacement": "https link",
     "restore_clipboard": True,    # put your old clipboard back after grabbing the selection
     "suppress_hotkeys": True,     # stop hotkey presses from also reaching the focused app
     "hotkeys": {

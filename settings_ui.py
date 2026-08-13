@@ -62,12 +62,19 @@ class SettingsWindow(tk.Toplevel):
                         variable=self.auto_var).grid(row=4, column=0, columnspan=2,
                                                      sticky="w", pady=(10, 2))
 
+        self.speak_urls_var = tk.BooleanVar(value=bool(self.cfg.get("speak_urls", False)))
+        ttk.Checkbutton(parent,
+                        text='Read web addresses in full (off: just says "%s")'
+                             % (self.cfg.get("url_replacement") or "https link"),
+                        variable=self.speak_urls_var).grid(row=5, column=0, columnspan=2,
+                                                           sticky="w", pady=(0, 2))
+
         # one preferred-voice picker per language you have voices installed for
         self.lang_vars = {}
         langs = sorted({t.split("-")[0].lower() for v in self.voices for t in v["langs"] if t})
         if langs:
             box = ttk.LabelFrame(parent, text="Preferred voice per language", padding=8)
-            box.grid(row=5, column=0, columnspan=2, sticky="we", pady=(8, 0))
+            box.grid(row=6, column=0, columnspan=2, sticky="we", pady=(8, 0))
             box.columnconfigure(1, weight=1)
             for i, lang in enumerate(langs):
                 ttk.Label(box, text=lang).grid(row=i, column=0, sticky="w", padx=(0, 8))
@@ -137,6 +144,7 @@ class SettingsWindow(tk.Toplevel):
         self.cfg["volume"] = self.volume_var.get()
         self.cfg["pitch"] = self.pitch_var.get()
         self.cfg["auto_detect_language"] = self.auto_var.get()
+        self.cfg["speak_urls"] = self.speak_urls_var.get()
         self.cfg["language_voices"] = {lang: var.get() for lang, var in self.lang_vars.items()
                                        if var.get() != AUTO}
         self.cfg["hotkeys"] = {action: var.get().strip().lower()

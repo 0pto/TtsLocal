@@ -25,6 +25,8 @@ it works in effectively **every** application — no per-app integration needed.
 - **Stays out of your way** — hotkeys use the native Windows `RegisterHotKey`
   API, so unlike hook-based tools it adds **no input lag to any other key**
   (safe to leave running while gaming)
+- **Skips web addresses** — says "https link" instead of spelling out
+  `h-t-t-p-s-colon-slash-slash…` (emails are left alone; switch it off in Settings)
 - **Multi-language** — auto-detects the language and picks a matching voice
 - **Adjustable** voice, speed, volume, and pitch
 - **Settings window** with a live "Preview voice" button
@@ -115,19 +117,35 @@ Everything is saved to `%APPDATA%\ReadAloud\config.json`.
 
 ## 🌍 Adding more languages
 
-The app auto-detects the language of the text and picks a matching installed
-voice. Windows ships with only a couple of English voices by default, so to add
-more:
+The app auto-detects the language of each text and switches to a matching voice
+automatically — Russian, Bulgarian, German, Greek, whatever you have installed.
+Windows ships voices for most European languages but **installs none of them by
+default**, which is why a fresh PC only offers English.
+
+### The easy way (recommended)
+
+Right-click **`tools\install_voices.ps1`** → **Run with PowerShell** (approve the
+administrator prompt). It downloads the voices *and* applies the registry fix
+below in one go:
+
+```powershell
+.\install_voices.ps1                        # a broad European set
+.\install_voices.ps1 -List                  # see everything Windows offers
+.\install_voices.ps1 -Languages ru-RU,bg-BG # just these two
+.\install_voices.ps1 -All                   # every language Microsoft has
+```
+
+Then **tray → Restart Read Aloud** and the new voices appear in Settings.
+
+### The manual way
 
 1. **Windows Settings → Time & Language → Speech → Manage voices → Add voices.**
-2. Check the languages you want (German, French, Spanish, Italian, Russian,
-   Polish, Croatian, …) and let them download.
+2. Pick your languages and let them download.
 3. **Important Windows quirk:** these install as "OneCore" voices, which classic
    desktop apps often can't see. If a newly added voice doesn't show up in Read
-   Aloud's settings, run `tools\enable_onecore_voices.ps1` **as administrator**
-   (right-click → Run with PowerShell). It copies the voice registrations to
-   where desktop apps look — it only adds registry keys and is reversible. Then
-   restart Read Aloud.
+   Aloud, run `tools\enable_onecore_voices.ps1` **as administrator**. It copies
+   the voice registrations to where desktop apps look — it only adds registry
+   keys and is reversible. Then restart Read Aloud.
 
 > **Serbian** (and other languages Microsoft doesn't ship) have no SAPI voice at
 > all. Adding them — and much more natural-sounding voices generally — is planned
@@ -199,6 +217,7 @@ full path to `main.py` as its argument.)*
 | `settings_ui.py` | The settings window (Tkinter) |
 | `config.py` | Loads / saves `%APPDATA%\ReadAloud\config.json` |
 | `applog.py` | Rotating log file + crash logging |
+| `tools/install_voices.ps1` | Downloads Microsoft voices for extra languages |
 | `tools/enable_onecore_voices.ps1` | Unlocks newly installed Windows voices for desktop apps |
 
 ## 🧠 Design note: why not a keyboard hook?

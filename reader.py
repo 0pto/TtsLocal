@@ -21,6 +21,50 @@ log = logging.getLogger(__name__)
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
 _MAX_CHUNK = 400  # even a wall of text without punctuation stays skippable
 
+# Web addresses are miserable to listen to ("h t t p s colon slash slash..."),
+# and the dots inside them also wreck sentence splitting, so they're collapsed
+# to a short phrase before anything else happens. Emails are matched first and
+# deliberately left alone, so "me@example.com" doesn't become "me@https link".
+_LINK_RE = re.compile(r"""(?xi)
+    (?P<email>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)
+  | (?P<url>
+        (?:https?|ftp)://[^\s<>"']+
+      | www\.[^\s<>"']+
+      | (?:[a-z0-9](?:[-a-z0-9]*[a-z0-9])?\.)+
+        (?:com|org|net|edu|gov|mil|int|io|dev|app|ai|co|me|tv|info|biz|xyz
+          |rs|ru|bg|ua|uk|de|fr|es|it|nl|pl|pt|se|no|fi|dk|cz|sk|hu|gr|tr
+          |hr|si|ba|mk|me|ro)
+        \b(?:/[^\s<>"']*)?
+    )
+""")
+_TRAILING_PUNCT = ".,;:!?)]}\"'»”’"
+
+
+def clean_for_speech(text, cfg=None):
+    """Replace web addresses with a short spoken phrase (unless told not to)."""
+    cfg = cfg or {}
+    if cfg.get("speak_urls", False):
+        return text
+    phrase = (cfg.get("url_replacement") or "https link").strip() or "https link"
+
+    def _swap(match):
+        if match.group("email"):
+            return match.group("email")
+        url = match.group("url")
+        # Keep punctuation that ends the sentence rather than swallowing it.
+        trailing = ""
+        while url and url[-1] in _TRAILING_PUNCT:
+            trailing = url[-1] + trailing
+            url = url[:-1]
+        if not url:
+            return match.group(0)
+        return phrase + trailing
+
+    cleaned = _LINK_RE.sub(_swap, text)
+    # "link link link" for a wall of URLs is no better than reading them.
+    escaped = re.escape(phrase)
+    return re.sub(r"%s(?:[\s,;]+%s)+" % (escaped, escaped), phrase, cleaned)
+
 
 def split_sentences(text):
     """Break text into speakable sentence-sized chunks."""
@@ -170,12 +214,13 @@ class Reader:
 
         if cmd == "play":
             self._safe_stop()
-            sentences = split_sentences(arg)
+            spoken = clean_for_speech(arg, self.cfg)
+            sentences = split_sentences(spoken)
             if not sentences:
                 self.on_notify("Nothing to read.")
                 self._finish_session()
                 return True
-            self._choose_voice(arg)
+            self._choose_voice(spoken)
             self._sentences = sentences
             self._index = 0
             self._set_state(self.SPEAKING)
