@@ -122,14 +122,16 @@ class App:
         try:
             text, source = capture.get_text_to_read(
                 restore_clipboard=self.cfg.get("restore_clipboard", True),
-                clipboard_only=clipboard_only)
+                clipboard_only=clipboard_only,
+                clipboard_fallback=self.cfg.get("clipboard_fallback", True))
         except Exception as e:
             log.exception("Capture failed")
             self.notify("Could not grab the selection: %s" % e)
             return
         if not text.strip():
             winsound.MessageBeep()
-            self.notify("Nothing to read — select some text first, or copy something.")
+            self.notify("Nothing new to read — select some text first. (The app won't "
+                        "re-read old clipboard text.)")
             return
         self.reader.read_text(text)
 

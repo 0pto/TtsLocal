@@ -17,6 +17,8 @@ DEFAULTS = {
     "speak_urls": False,          # False = say `url_replacement` instead of reading links
     "url_replacement": "https link",
     "restore_clipboard": True,    # put your old clipboard back after grabbing the selection
+    "clipboard_fallback": True,   # read the clipboard when nothing is selected (never
+                                  # replays clipboard text you've already been read)
     "suppress_hotkeys": True,     # stop hotkey presses from also reaching the focused app
     "hotkeys": {
         "read": "alt+1",

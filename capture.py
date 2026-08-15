@@ -140,36 +140,72 @@ def _send_copy():
     ])
 
 
-def get_text_to_read(restore_clipboard=True, clipboard_only=False):
+def _copy_selection(sequence_before, attempts=2, window=0.9):
+    """Press Ctrl+C and wait for the clipboard to actually change.
+
+    Retried once, because a slow app (browsers, Office, Electron) can miss or
+    lag the first keystroke — and a missed copy used to silently degrade into
+    "read the old clipboard instead", which is confusing as hell.
+    """
+    for attempt in range(1, attempts + 1):
+        _send_copy()
+        deadline = time.time() + window
+        while time.time() < deadline:
+            time.sleep(0.03)
+            if user32.GetClipboardSequenceNumber() != sequence_before:
+                text = _clipboard_get()
+                if text.strip():
+                    return text
+        log.debug("Copy attempt %d/%d produced nothing", attempt, attempts)
+    return ""
+
+
+# The clipboard sequence number as it was when we last finished a read. If it
+# hasn't moved since, the user has not copied anything new, so falling back to
+# the clipboard would just replay something they've already heard.
+_last_seen_sequence = None
+
+
+def _remember_sequence():
+    global _last_seen_sequence
+    _last_seen_sequence = user32.GetClipboardSequenceNumber()
+
+
+def get_text_to_read(restore_clipboard=True, clipboard_only=False,
+                     clipboard_fallback=True):
     """Returns (text, source) — source is "selection", "clipboard" or None."""
     previous = _clipboard_get()
 
-    if clipboard_only:
+    if clipboard_only:  # tray -> "Read clipboard" is explicit, always obeyed
+        _remember_sequence()
         return previous, ("clipboard" if previous.strip() else None)
 
     sequence_before = user32.GetClipboardSequenceNumber()
     _release_modifiers()
-    _send_copy()
+    copied = _copy_selection(sequence_before)
 
-    copied = ""
-    deadline = time.time() + 0.8  # slow apps get time to fill the clipboard
-    while time.time() < deadline:
-        time.sleep(0.03)
-        if user32.GetClipboardSequenceNumber() != sequence_before:
-            copied = _clipboard_get()
-            if copied.strip():
-                break
-
-    if copied.strip() and copied != previous:
-        if restore_clipboard and previous:
+    if copied.strip():
+        if restore_clipboard and previous and copied != previous:
             _clipboard_set(previous)
+        _remember_sequence()
         log.info("Read %d characters from the selection", len(copied))
         return copied, "selection"
 
-    if previous.strip():
-        log.info("Nothing was selected — reading %d characters from the clipboard",
-                 len(previous))
+    # Nothing was copied. Either nothing is selected, or the app ignored our
+    # Ctrl+C. Only read the clipboard if it holds something the user copied
+    # since we last ran — otherwise we'd replay stale text and look broken.
+    unchanged = (_last_seen_sequence is not None
+                 and sequence_before == _last_seen_sequence)
+
+    if previous.strip() and clipboard_fallback and not unchanged:
+        _remember_sequence()
+        log.info("Nothing was selected — reading %d characters of newly copied "
+                 "clipboard text", len(previous))
         return previous, "clipboard"
 
-    log.info("Nothing to read: no selection and an empty clipboard")
+    if previous.strip() and unchanged:
+        log.info("Copy produced nothing and the clipboard is unchanged — "
+                 "refusing to replay it")
+    else:
+        log.info("Nothing to read: no selection and an empty clipboard")
     return "", None

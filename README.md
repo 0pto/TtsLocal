@@ -12,8 +12,10 @@ tray. **100% local and offline:** no cloud, no account, no internet, no telemetr
 **How it works:** the read hotkey simulates `Ctrl+C` to copy your current
 selection, speaks the copied text with a built-in Windows voice, then quietly
 restores whatever was on your clipboard before. If nothing is selected, it reads
-whatever is already on the clipboard. Because it relies only on "select + copy",
-it works in effectively **every** application — no per-app integration needed.
+whatever you most recently copied — but never the same clipboard text twice, so
+it can't surprise you by replaying something old. Because it relies only on
+"select + copy", it works in effectively **every** application — no per-app
+integration needed.
 
 ---
 
@@ -198,9 +200,15 @@ full path to `main.py` as its argument.)*
   in Settings, or turn auto-detection off to always use your default voice.
 - **Pitch slider does nothing** — that voice ignores SAPI's pitch tag; speed and
   volume still work.
-- **Nothing was read + a beep** — the app couldn't copy a selection and the
-  clipboard was empty. Some apps (DRM-protected PDF viewers, password fields)
-  block copying.
+- **Nothing was read + a beep** — nothing was selected and there's nothing
+  *new* on the clipboard. The app deliberately won't re-read clipboard text
+  it has already read to you (see below). Some apps (DRM-protected PDF
+  viewers, password fields) also block copying entirely.
+- **It read my old text instead of what I selected** — fixed in v1.3. A copy
+  that failed used to fall back to the clipboard silently, so you'd hear
+  whatever you copied earlier. Now the fallback only fires for clipboard text
+  you copied *since the last read*, so stale text is never replayed; you get a
+  beep instead. The Ctrl+C is also retried, so failures are much rarer.
 
 ---
 
