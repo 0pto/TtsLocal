@@ -204,6 +204,12 @@ full path to `main.py` as its argument.)*
   *new* on the clipboard. The app deliberately won't re-read clipboard text
   it has already read to you (see below). Some apps (DRM-protected PDF
   viewers, password fields) also block copying entirely.
+- **"Nothing new to read" even though text IS selected** — fixed in v1.4. An
+  Alt-based hotkey used to leave the focused app seeing a bare "Alt tap", which
+  activates its menu bar and moves keyboard focus off your text, so the Ctrl+C
+  copied nothing. The app now marks the Alt press as used so the menu never
+  opens. If it still happens, check the log: it records which window the copy
+  went to.
 - **It read my old text instead of what I selected** — fixed in v1.3. A copy
   that failed used to fall back to the clipboard silently, so you'd hear
   whatever you copied earlier. Now the fallback only fires for clipboard text

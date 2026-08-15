@@ -34,6 +34,10 @@ VK_MENU = 0x12  # Alt
 VK_LWIN = 0x5B
 VK_RWIN = 0x5C
 VK_C = 0x43
+# 0xFF is a virtual key with no mapping. Tapping it while Alt (or Win) is held
+# marks that modifier as "used", which is the trick AutoHotkey uses to stop
+# Windows treating the release as a bare Alt tap. See _neutralise_menu_tap().
+VK_NONE = 0xFF
 
 _MODIFIER_VKS = (VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN)
 
@@ -73,9 +77,12 @@ user32.SendInput.restype = wintypes.UINT
 
 
 def _key_event(vk, keyup=False):
+    # Real scan codes matter: some apps (Chromium/Electron especially) ignore
+    # synthetic keys that arrive with a zero scan code.
+    scan = user32.MapVirtualKeyW(vk, 0)
     return _INPUT(type=INPUT_KEYBOARD,
                   union=_INPUTUNION(ki=_KEYBDINPUT(
-                      wVk=vk, wScan=0,
+                      wVk=vk, wScan=scan,
                       dwFlags=KEYEVENTF_KEYUP if keyup else 0,
                       time=0, dwExtraInfo=0)))
 
@@ -93,8 +100,26 @@ def _is_down(vk):
     return bool(user32.GetAsyncKeyState(vk) & 0x8000)
 
 
+def _neutralise_menu_tap():
+    """Stop the read hotkey from opening the focused app's menu bar.
+
+    The user holds Alt, presses 1 - and Windows swallows the '1' because it
+    completes our registered hotkey. The app therefore sees Alt press, then Alt
+    release, with nothing in between: a bare Alt tap, which activates the menu
+    bar in VS Code, Explorer, browsers and most Win32 apps. That moves keyboard
+    focus off the text, so the Ctrl+C we send next copies nothing (and the
+    selection appears to vanish).
+
+    Tapping an unmapped virtual key while Alt is still down marks it as used,
+    so the release is ignored and focus stays where it was.
+    """
+    if any(_is_down(vk) for vk in (VK_MENU, VK_LWIN, VK_RWIN)):
+        _send([_key_event(VK_NONE), _key_event(VK_NONE, keyup=True)])
+
+
 def _release_modifiers(timeout=0.6):
     """Wait for the hotkey's own modifiers to be let go; force any that stick."""
+    _neutralise_menu_tap()
     deadline = time.time() + timeout
     while time.time() < deadline:
         if not any(_is_down(vk) for vk in _MODIFIER_VKS):
@@ -103,10 +128,13 @@ def _release_modifiers(timeout=0.6):
 
     stuck = [vk for vk in _MODIFIER_VKS if _is_down(vk)]
     if stuck:
-        # Tell Windows they're up. A later real key-up is harmless.
-        log.debug("Forcing modifier release: %s", stuck)
+        # Still held (the user is leaning on Alt). Tell Windows they're up; a
+        # later real key-up is harmless. Neutralise again first, because this
+        # synthetic Alt release would otherwise trip the menu bar itself.
+        _neutralise_menu_tap()
+        log.info("Forcing release of held modifiers: %s", stuck)
         _send([_key_event(vk, keyup=True) for vk in stuck])
-        time.sleep(0.02)
+        time.sleep(0.03)
 
 
 def _clipboard_get(attempts=6):
@@ -132,12 +160,16 @@ def _clipboard_set(text, attempts=6):
 
 
 def _send_copy():
-    return _send([
-        _key_event(VK_CONTROL),
-        _key_event(VK_C),
-        _key_event(VK_C, keyup=True),
-        _key_event(VK_CONTROL, keyup=True),
-    ])
+    # Paced rather than sent as one atomic batch: Chromium/Electron apps drop
+    # key sequences that arrive with no time between press and release.
+    ok = _send([_key_event(VK_CONTROL)])
+    time.sleep(0.02)
+    ok &= _send([_key_event(VK_C)])
+    time.sleep(0.03)
+    ok &= _send([_key_event(VK_C, keyup=True)])
+    time.sleep(0.02)
+    ok &= _send([_key_event(VK_CONTROL, keyup=True)])
+    return ok
 
 
 def _copy_selection(sequence_before, attempts=2, window=0.9):
@@ -156,8 +188,21 @@ def _copy_selection(sequence_before, attempts=2, window=0.9):
                 text = _clipboard_get()
                 if text.strip():
                     return text
-        log.debug("Copy attempt %d/%d produced nothing", attempt, attempts)
+        log.info("Copy attempt %d/%d produced nothing (foreground window: %s)",
+                 attempt, attempts, _foreground_window_name())
     return ""
+
+
+def _foreground_window_name():
+    """Which window our Ctrl+C went to — the first thing to check when it fails."""
+    try:
+        hwnd = user32.GetForegroundWindow()
+        length = user32.GetWindowTextLengthW(hwnd)
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        return "%s (hwnd %d)" % (buf.value or "<no title>", hwnd)
+    except Exception:
+        return "<unknown>"
 
 
 # The clipboard sequence number as it was when we last finished a read. If it
